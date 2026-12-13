@@ -36,7 +36,11 @@ local function OnUnequip(inst, owner)
 end
 
 local function OnDropped(inst)
-    inst:DoTaskInTime(0,function()inst:Remove()end)
+    inst:DoTaskInTime(0, function()
+        if inst:IsValid() then
+            inst:Remove()
+        end
+    end)
 end
 
 local function fn()
@@ -94,4 +98,4 @@ STRINGS.NAMES.DISGUISEROD = "Rod of Disguise"
 STRINGS.RECIPE_DESC.DISGUISEROD = "Take the appearance of whoever you want."
 STRINGS.CHARACTERS.GENERIC.DESCRIBE.DISGUISEROD = "I'm everyone, everyone is me."
 
-return Prefab( "common/inventory/disguiserod", fn, assets, prefabs)
+return Prefab("common/inventory/disguiserod", fn, assets)

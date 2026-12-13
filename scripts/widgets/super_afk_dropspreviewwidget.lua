@@ -3,168 +3,180 @@
 --Created by Instant Noodles: https://steamcommunity.com/id/instant-noodles
 --This mod may not be copied, altered, or reproduced in any way without the explicit and prior permission of the author
 
-local Image=require("widgets/image")
-local Text=require("widgets/text")
-local UIAnim=require("widgets/uianim")
-local Widget=require("widgets/widget")
-require("super_afk_drops_func")
+local DropsFunc = require("super_afk_drops_func")
+local Image = require("widgets/image")
+local Text = require("widgets/text")
+local UIAnim = require("widgets/uianim")
+local Widget = require("widgets/widget")
 
-local boxW, boxH=600, 400
-local font=NUMBERFONT
-local lang="EN"
-local imagebackupbool, fallbackfailed=false, {}
-local ismainscreen, missingprefabs=nil, {}
+local locScale = DropsFunc.locScale
 
-local DropsPreviewWidget=Class(Widget, function(self, options)
+local boxW, boxH = 600, 400
+local font = NUMBERFONT
+
+local DropsPreviewWidget = Class(Widget, function(self, options)
   Widget._ctor(self, "DropsPreviewWidget")
-  self.root=self:AddChild(Widget("root"))
+  self.root = self:AddChild(Widget("root"))
 
-  lang=options.language
+  self._lang = options.language
+  self._imagebackupbool = false
+  self._fallbackfailed = {}
+  self._ismainscreen = nil
+  self._missingprefabs = {}
 
-  self.box=self.root:AddChild(Image("images/ui.xml", "black.tex"))
+  local lang = self._lang
+
+  self.box = self.root:AddChild(Image("images/ui.xml", "black.tex"))
   self.box:SetTint(1, 1, 1, 0.75)
-  self.box:SetSize(boxW/3.5, boxH)
+  self.box:SetSize(boxW / 3.5, boxH)
 
-  self.name=self.box:AddChild(Text(font, locScale(20, lang), ""))
-  self.name:SetPosition(0, boxH/2-40)
+  self.name = self.box:AddChild(Text(font, locScale(20, lang), ""))
+  self.name:SetPosition(0, boxH / 2 - 40)
 
-  self.hr=self.box:AddChild(Image("images/ui.xml", "white.tex"))
+  self.hr = self.box:AddChild(Image("images/ui.xml", "white.tex"))
   self.hr:SetTint(1, 1, 1, 0.5)
-  self.hr:SetSize(boxW/4, 1)
-  self.hr:SetPosition(0, boxH/2-55)
+  self.hr:SetSize(boxW / 4, 1)
+  self.hr:SetPosition(0, boxH / 2 - 55)
 
-  self.rarity=self.box:AddChild(Text(font, locScale(20, lang), ""))
-  self.rarity:SetPosition(0, boxH/2-70)
+  self.rarity = self.box:AddChild(Text(font, locScale(20, lang), ""))
+  self.rarity:SetPosition(0, boxH / 2 - 70)
 
-  self.image=self.box:AddChild(UIAnim())
+  self.image = self.box:AddChild(UIAnim())
   self.image:SetPosition(0, 50)
   self.image:GetAnimState():SetBuild("frames_comp")
   self.image:GetAnimState():SetBank("frames_comp")
   self.image:GetAnimState():Hide("NEW")
   self.image:GetAnimState():PlayAnimation("idle_on", true)
 
-  self.imagebackup=self.box:AddChild(Image("images/ui.xml", "1percent_clickbox.tex"))
+  self.imagebackup = self.box:AddChild(Image("images/ui.xml", "1percent_clickbox.tex"))
   self.imagebackup:SetPosition(0, 50)
   self.imagebackup:SetSize(self.image:GetBoundingBoxSize())
   self.imagebackup:SetScale(1.25)
 
-  self.description=self.box:AddChild(Text(font, locScale(16, lang), ""))
+  self.description = self.box:AddChild(Text(font, locScale(16, lang), ""))
   self.description:SetPosition(0, -60)
 
-  self.hr2=self.box:AddChild(Image("images/ui.xml", "white.tex"))
+  self.hr2 = self.box:AddChild(Image("images/ui.xml", "white.tex"))
   self.hr2:SetTint(1, 1, 1, 0.5)
-  self.hr2:SetSize(boxW/4, 1)
-  self.hr2:SetPosition(0, -boxH/2+55)
+  self.hr2:SetSize(boxW / 4, 1)
+  self.hr2:SetPosition(0, -boxH / 2 + 55)
 
-  self.prefabname=self.box:AddChild(Text(font, locScale(14, lang), ""))
-  self.prefabname:SetPosition(0, -boxH/2+40)
+  self.prefabname = self.box:AddChild(Text(font, locScale(14, lang), ""))
+  self.prefabname:SetPosition(0, -boxH / 2 + 40)
 end)
 
 function DropsPreviewWidget:SetSkin(prefab)
-  local skin=STRINGS.SKIN_NAMES[prefab]
-  local rari=STRINGS.UI.RARITY[GetRarityForItem(prefab)]
-  local desc=STRINGS.SKIN_DESCRIPTIONS[prefab]
-  local build=GetBuildForItem(prefab)
-
-  if ismainscreen==nil then
-    ismainscreen=TheFrontEnd and TheFrontEnd:GetActiveScreen().name=="MultiplayerMainScreen" or nil
+  if prefab == nil or prefab == "" then
+    return
   end
 
-  if ismainscreen and missingprefabs[build]==nil then
-    if string.sub(prefab, -5)=="_none" and string.sub(build, -6)=="_build" then
-      local missingprefab=Prefabs[prefab]~=nil and Prefabs[prefab]["base_prefab"] or string.gsub(build, "(.+)_build$", "%1")
-      missingprefabs[build]=true
+  local lang = self._lang
+  local skin = STRINGS.SKIN_NAMES[prefab] or prefab
+  local rari_key = GetRarityForItem(prefab)
+  local rari = (rari_key ~= nil and STRINGS.UI.RARITY[rari_key]) or ""
+  local desc = STRINGS.SKIN_DESCRIPTIONS[prefab] or ""
+  local build = GetBuildForItem(prefab)
+
+  if self._ismainscreen == nil then
+    local screen = TheFrontEnd and TheFrontEnd:GetActiveScreen()
+    self._ismainscreen = screen ~= nil and screen.name == "MultiplayerMainScreen" or false
+  end
+
+  if self._ismainscreen and self._missingprefabs[build] == nil then
+    if string.sub(prefab, -5) == "_none" and string.sub(build, -6) == "_build" then
+      local missingprefab = Prefabs[prefab] ~= nil and Prefabs[prefab]["base_prefab"] or string.gsub(build, "(.+)_build$", "%1")
+      self._missingprefabs[build] = true
 
       if PrefabExists(missingprefab) and TheSim then
         TheSim:LoadPrefabs({missingprefab})
-        print("[Drops Reset Countdown] Loaded missing texture for "..skin.." ("..prefab..") from "..missingprefab.." ("..build..")")
+        print("[Drops Reset Countdown] Loaded missing texture for " .. skin .. " (" .. prefab .. ") from " .. missingprefab .. " (" .. build .. ")")
       else
-        print("[Drops Reset Countdown] Could not find missing texture for "..skin.." ("..prefab..") from "..missingprefab.." ("..build..")")
+        print("[Drops Reset Countdown] Could not find missing texture for " .. skin .. " (" .. prefab .. ") from " .. missingprefab .. " (" .. build .. ")")
       end
     else
-      missingprefabs[build]=false
+      self._missingprefabs[build] = false
     end
   end
 
-  if (skin:len()>=25) then  
-    self.name:SetAutoSizingString(skin, boxW/3.5-10, false)
+  if (skin:len() >= 25) then
+    self.name:SetAutoSizingString(skin, boxW / 3.5 - 10, false)
   else
     self.name:SetString(skin)
     self.name:SetSize(locScale(20, lang))
   end
 
-  if (rari:len()>=25) then
-    self.rarity:SetAutoSizingString(rari, boxW/3.5-10, false)
+  if (rari:len() >= 25) then
+    self.rarity:SetAutoSizingString(rari, boxW / 3.5 - 10, false)
   else
     self.rarity:SetString(rari)
     self.rarity:SetSize(locScale(20, lang))
   end
   self.rarity:SetColour(GetColorForItem(prefab))
 
-  self.description:SetMultilineTruncatedString(desc, 6, boxW/3.5-10, 40, true, false)
-  self.prefabname:SetAutoSizingString(prefab, boxW/3.5-10, false)
+  self.description:SetMultilineTruncatedString(desc, 6, boxW / 3.5 - 10, 40, true, false)
+  self.prefabname:SetAutoSizingString(prefab, boxW / 3.5 - 10, false)
 
   self.image:GetAnimState():OverrideSkinSymbol("SWAP_ICON", build, "SWAP_ICON")
-  self.image:GetAnimState():OverrideSymbol("SWAP_frameBG", "frame_BG", GetFrameSymbolForRarity(GetRarityForItem(prefab)))
+  self.image:GetAnimState():OverrideSymbol("SWAP_frameBG", "frame_BG", GetFrameSymbolForRarity(rari_key))
 
-  if imagebackupbool then
+  if self._imagebackupbool then
     self.imagebackup:SetTexture("images/ui.xml", "1percent_clickbox.tex")
-    imagebackupbool=false
+    self._imagebackupbool = false
 
     if self.imagebackup.layers then
-      for i, v in ipairs(self.imagebackup.layers) do
+      for _, v in ipairs(self.imagebackup.layers) do
         v:Kill()
       end
-      self.imagebackup.layers=nil
+      self.imagebackup.layers = nil
     end
   end
 
-  if desc=="n/a" or skin=="n/a" or (HIDE_SKIN_DECORATIONS[prefab] and ITEM_DISPLAY_BLACKLIST[prefab]) then
-    local image=GetSkinInvIconName(prefab)
-    local prefab_constr=string.gsub(prefab, "^(.+_)(.+)", "%1constr_%2")
-    local image_constr=GetSkinInvIconName(prefab_constr)
+  if desc == "n/a" or skin == "n/a" or (HIDE_SKIN_DECORATIONS[prefab] and ITEM_DISPLAY_BLACKLIST[prefab]) then
+    local image = GetSkinInvIconName(prefab)
+    local prefab_constr = string.gsub(prefab, "^(.+_)(.+)", "%1constr_%2")
+    local image_constr = GetSkinInvIconName(prefab_constr)
 
-    if GetInventoryItemAtlas(prefab..".tex", true)~=nil then
-      self.imagebackup:SetTexture(resolvefilepath(GetInventoryItemAtlas(image..".tex")), image..".tex")
-      imagebackupbool=true
-    elseif GetInventoryItemAtlas(prefab_constr..".tex", true)~=nil then
-      self.imagebackup:SetTexture(resolvefilepath(GetInventoryItemAtlas(image_constr..".tex")), image_constr..".tex")
-      imagebackupbool=true
-    elseif fallbackfailed[prefab]==nil then
-      local missingprefab=Prefabs and Prefabs[prefab] and Prefabs[prefab]["base_prefab"] or nil
-      local recipe=missingprefab and GetValidRecipe(missingprefab) or nil
-      local unlockableskins=TheInventory:GetUnlockableItems()
-      local skin_custom=unlockableskins and unlockableskins[prefab]~=nil and unlockableskins[prefab]["skin_custom"] or nil
-      local layers=recipe and recipe.layeredimagefn~=nil and recipe.layeredimagefn(prefab, skin_custom) or nil
+    if GetInventoryItemAtlas(prefab .. ".tex", true) ~= nil then
+      self.imagebackup:SetTexture(resolvefilepath(GetInventoryItemAtlas(image .. ".tex")), image .. ".tex")
+      self._imagebackupbool = true
+    elseif GetInventoryItemAtlas(prefab_constr .. ".tex", true) ~= nil then
+      self.imagebackup:SetTexture(resolvefilepath(GetInventoryItemAtlas(image_constr .. ".tex")), image_constr .. ".tex")
+      self._imagebackupbool = true
+    elseif self._fallbackfailed[prefab] == nil then
+      local missingprefab = Prefabs and Prefabs[prefab] and Prefabs[prefab]["base_prefab"] or nil
+      local recipe = missingprefab and GetValidRecipe(missingprefab) or nil
+      local unlockableskins = TheInventory:GetUnlockableItems()
+      local skin_custom = unlockableskins and unlockableskins[prefab] ~= nil and unlockableskins[prefab]["skin_custom"] or nil
+      local layers = recipe and recipe.layeredimagefn ~= nil and recipe.layeredimagefn(prefab, skin_custom) or nil
 
-      if layers and #layers>0 then
-        if ismainscreen and missingprefabs[missingprefab]==nil then
+      if layers and #layers > 0 then
+        if self._ismainscreen and self._missingprefabs[missingprefab] == nil then
           if PrefabExists(missingprefab) and TheSim then
             TheSim:LoadPrefabs({missingprefab})
-            print("[Drops Reset Countdown] Loaded missing texture for "..skin.." ("..prefab..") from "..missingprefab.." ("..build..")")
+            print("[Drops Reset Countdown] Loaded missing texture for " .. skin .. " (" .. prefab .. ") from " .. missingprefab .. " (" .. build .. ")")
           else
-            print("[Drops Reset Countdown] Could not find missing texture for "..skin.." ("..prefab..") from "..missingprefab.." ("..build..")")
+            print("[Drops Reset Countdown] Could not find missing texture for " .. skin .. " (" .. prefab .. ") from " .. missingprefab .. " (" .. build .. ")")
           end
-          missingprefabs[missingprefab]=true
+          self._missingprefabs[missingprefab] = true
         end
 
-        local row=layers[1]
+        local row = layers[1]
         self.imagebackup:SetTexture(row["atlas"] or resolvefilepath(GetInventoryItemAtlas(row["image"])), row["image"])
 
-        local j=1
+        local j = 1
 
-        if #layers>1 then
-          self.imagebackup.layers=self.imagebackup.layers or {}
+        if #layers > 1 then
+          self.imagebackup.layers = self.imagebackup.layers or {}
 
-          for i=2, #layers do
-            row=layers[i]
-            local layer=self.imagebackup.layers[j]
+          for i = 2, #layers do
+            row = layers[i]
+            local layer = self.imagebackup.layers[j]
 
             if layer then
               layer:SetTexture(row["atlas"] or resolvefilepath(GetInventoryItemAtlas(row["image"])), row["image"])
             else
-              layer=self.imagebackup:AddChild(Image(row["atlas"] or resolvefilepath(GetInventoryItemAtlas(row["image"])), row["image"]))
-              self.imagebackup.layers[j]=layer
+              layer = self.imagebackup:AddChild(Image(row["atlas"] or resolvefilepath(GetInventoryItemAtlas(row["image"])), row["image"]))
+              self.imagebackup.layers[j] = layer
             end
 
             if row.offset then
@@ -173,20 +185,20 @@ function DropsPreviewWidget:SetSkin(prefab)
               layer:SetPosition(0, 0)
             end
 
-            j=j+1
+            j = j + 1
           end
         end
 
         if self.imagebackup.layers then
-          for i=j, #self.imagebackup.layers do
+          for i = j, #self.imagebackup.layers do
             self.imagebackup.layers[i]:Kill()
-            self.imagebackup.layers[i]=nil
+            self.imagebackup.layers[i] = nil
           end
         end
-        imagebackupbool=true
+        self._imagebackupbool = true
       else
-        fallbackfailed[prefab]=true
-        print("[Drops Reset Countdown] Fallback image for "..skin.." ("..prefab..") not found")
+        self._fallbackfailed[prefab] = true
+        print("[Drops Reset Countdown] Fallback image for " .. skin .. " (" .. prefab .. ") not found")
       end
     end
   end

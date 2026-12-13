@@ -4,7 +4,7 @@
 --Created by Instant Noodles: https://steamcommunity.com/id/instant-noodles
 --This mod may not be copied, altered, or reproduced in any way without the explicit and prior permission of the author
 
-ModStrings={
+local ModStrings={
   title={
     EN="Drops Reset Countdown",
     RU="Время до Перезапуска Дропа",
@@ -582,3 +582,5 @@ for k, v in pairs(ModStrings) do
     ModStrings[k]["EU"]=ModStrings[k]["EN"]
   end
 end
+
+return ModStrings
