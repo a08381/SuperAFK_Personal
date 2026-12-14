@@ -1,7 +1,7 @@
 GLOBAL.setmetatable(
 	env,
 	{
-		__index = function(t, k)
+		__index = function(_, k)
 			return GLOBAL.rawget(GLOBAL, k)
 		end
 	}
@@ -14,8 +14,7 @@ require("map/tasks")
 require("map/level")
 require("map/lockandkey")
 
-Layouts["TinyOasisLakeLayout"] =
-	StaticLayout.Get(
+Layouts["TinyOasisLakeLayout"] = StaticLayout.Get(
 	"map/static_layouts/room34",
 	{
 		start_mask = PLACE_MASK.IGNORE_IMPASSABLE_BARREN_RESERVED,
@@ -70,8 +69,6 @@ local extraoverrides = {
 	task_set = "emptytaskset",
 	wormhole_prefab = "wormhole",
 	layout_mode = "LinkNodesByKeys",
-	-- layout_mode = "RestrictNodesByKey",
-	--weather  =  "never",
 	keep_disconnected_tiles = false,
 	world_size = "small",
 	has_ocean = true,
@@ -85,30 +82,30 @@ local extraoverrides = {
 	bearger = "never",
 	goosemoose = "never",
 	hounds = "never",
-    hunt = "never",
-    penguins = "never",
+	hunt = "never",
+	penguins = "never",
 	boons = "never",
-    lureplants = "never",
-    frograin = "never",
-    alternatehunt = "never",
+	lureplants = "never",
+	frograin = "never",
+	alternatehunt = "never",
 	regrowth = "never",
-    lightning = "never",
-    seasonalstartingitems = "never",
+	lightning = "never",
+	seasonalstartingitems = "never",
 	wildfires = "never",
-    grassgekkos = "never",
-    spiderqueen = "never",
-    frogs = "never",
-    perd = "never",
-    bats_setting = "never",
+	grassgekkos = "never",
+	spiderqueen = "never",
+	frogs = "never",
+	perd = "never",
+	bats_setting = "never",
 	krampus = "never",
 	birds = "never",
-    deciduousmonster = "never",
-    basicresource_regrowth = "never",
-    extrastartingitems = "none",
-    resettime = "none",
+	deciduousmonster = "never",
+	basicresource_regrowth = "never",
+	extrastartingitems = "none",
+	resettime = "none",
 	creepyeyes = "always",
-	day = "onlyday", --"onlynight",onlyday
-    wanderingtrader_enabled="none",
+	day = "onlyday",
+	wanderingtrader_enabled = "none",
 	autumn = "noseason",
 	winter = "noseason",
 	spring = "noseason",
@@ -117,45 +114,160 @@ local extraoverrides = {
 	weather = "never"
 }
 
+if LEVELTYPE ~= nil and AddLevel ~= nil then
+	local preset_overrides = {}
+	for k, v in pairs(extraoverrides) do
+		preset_overrides[k] = v
+	end
+	AddLevel(LEVELTYPE.SURVIVAL, {
+		id = "SUPER_AFK_ISLAND",
+		name = "Super AFK Island",
+		desc = "Minimal oasis island preset for Super AFK shards.",
+		location = "forest",
+		version = 4,
+		overrides = preset_overrides,
+		required_setpieces = {},
+		numrandom_set_pieces = 0,
+		random_set_pieces = {},
+	})
+end
+
+local function Trim(s)
+	return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+local function IsShardIdInConfig(shard_id, raw)
+	if shard_id == nil or raw == nil or raw == "" or raw == "auto" or raw == "none" then
+		return false
+	end
+	local sid = tostring(shard_id)
+	for token in string.gmatch(tostring(raw), "([^,%s]+)") do
+		if Trim(token) == sid then
+			return true
+		end
+	end
+	return false
+end
+
+local function IsAfkLevelSignature(level_id, overrides)
+	if level_id == "SUPER_AFK_ISLAND" then
+		return true
+	end
+	if type(overrides) == "table" and (overrides.task_set == "emptytaskset" or overrides.start_location == "EmptyStart") then
+		return true
+	end
+	return false
+end
+
+local _worldgen_is_afk = nil
+
+local function ShouldApplyAFKWorldgen(Level)
+	-- Never override cave shards (prevents cave worldgen crash in multi-world clusters).
+	if Level == nil or Level.location ~= "forest" then
+		return false
+	end
+
+	local role = GetModConfigData("shard_role") or "auto"
+	if role == "survival" then
+		return false
+	elseif role == "afk" then
+		return true
+	end
+
+	if IsAfkLevelSignature(Level.id, Level.overrides) then
+		return true
+	end
+
+	local afk_ids = GetModConfigData("afk_shard_ids") or "auto"
+	if afk_ids ~= "auto" then
+		-- Multi-shard explicit IDs configured: do not overwrite generic Forest presets during worldgen
+		-- unless the shard explicitly uses the SUPER_AFK_ISLAND preset or shard_role = "afk".
+		return false
+	end
+
+	-- Backward-compatible single-world / pure-AFK default
+	return true
+end
+
+local function ShouldApplyAFKWorldSettings()
+	if WORLDGEN_MAIN == 1 then
+		return _worldgen_is_afk == true
+	end
+
+	local role = GetModConfigData("shard_role") or "auto"
+	if role == "survival" then
+		return false
+	end
+
+	if TheWorld ~= nil then
+		if TheWorld:HasTag("cave") then
+			return false
+		end
+		if role == "afk" then
+			return true
+		end
+		local afk_ids = GetModConfigData("afk_shard_ids") or "auto"
+		if afk_ids == "none" then
+			return false
+		elseif afk_ids ~= "auto" then
+			if TheShard ~= nil and TheShard.GetShardId ~= nil then
+				return IsShardIdInConfig(TheShard:GetShardId(), afk_ids)
+			end
+			return false
+		end
+		local level_id = TheWorld.meta ~= nil and TheWorld.meta.level_id or nil
+		local overrides = TheWorld.topology ~= nil and TheWorld.topology.overrides or nil
+		return IsAfkLevelSignature(level_id, overrides)
+	end
+
+	-- During WorldSettings_Overrides.Pre, TheWorld is nil; inspect ShardGameIndex if available.
+	local gen = ShardGameIndex ~= nil and ShardGameIndex.GetGenOptions ~= nil and ShardGameIndex:GetGenOptions() or nil
+	if type(gen) == "table" then
+		if gen.location == "cave" then
+			return false
+		end
+		if role == "afk" then
+			return true
+		end
+		local afk_ids = GetModConfigData("afk_shard_ids") or "auto"
+		if afk_ids == "none" then
+			return false
+		elseif afk_ids ~= "auto" then
+			if TheShard ~= nil and TheShard.GetShardId ~= nil then
+				return IsShardIdInConfig(TheShard:GetShardId(), afk_ids)
+			end
+			return false
+		end
+		return IsAfkLevelSignature(gen.id, gen.overrides)
+	end
+
+	return role == "afk"
+end
+
 local function Task(Level)
-	-- if tasksetdata.location ~= "forest" then
-	-- 	return tasksetdata
-	-- end
-
-	-- tasksetdata.numoptionaltasks = 0
-	-- tasksetdata.optionaltasks = {}
-	-- tasksetdata.valid_start_tasks = {"EmptyMap"}
-	-- tasksetdata.set_pieces = {}
-	-- tasksetdata.random_set_pieces = {}
-	-- -- tasksetdata.ordered_story_setpieces = {}
-	-- tasksetdata.ocean_prefill_setpieces = {}
-	-- tasksetdata.ocean_population = {}
-	-- tasksetdata.numrandom_set_pieces = 0
-
-	-- -- tasksetdata.background_node_range = {0, 0}
-
-	-- tasksetdata.required_prefabs = {}
-	-- tasksetdata.required_setpieces = {}
+	local apply = ShouldApplyAFKWorldgen(Level)
+	if WORLDGEN_MAIN == 1 then
+		_worldgen_is_afk = apply
+	end
+	if not apply then
+		return Level
+	end
 
 	local overrides = Level.overrides or {}
 	for k, v in pairs(extraoverrides) do
 		overrides[k] = v
 	end
 	Level.overrides = overrides
+	Level.required_setpieces = {}
+	Level.numrandom_set_pieces = 0
+	Level.random_set_pieces = {}
 
 	return Level
 end
--- AddTaskSetPreInitAny(Task)
 
-AddGlobalClassPostConstruct(
-	"map/level",
-	"Level",
-	-- function(tasksetdata)
-	Task
-	-- end
-)
+AddGlobalClassPostConstruct("map/level", "Level", Task)
 
--- fix world settings
+-- Fix world settings (only when generating/running an AFK shard)
 local WorldSettings_Overrides = require("worldsettings_overrides")
 
 local Pre = WorldSettings_Overrides.Pre
@@ -169,9 +281,12 @@ for k, v in pairs(extraoverrides) do
 		oldfn = target[k]
 	end
 	if oldfn then
-		target[k] = function(difficulty)
-			print("force overriding world setting", k, difficulty, "-->", v)
-			return oldfn(v)
+		target[k] = function(difficulty, ...)
+			if ShouldApplyAFKWorldSettings() then
+				print("force overriding world setting", k, difficulty, "-->", v)
+				return oldfn(v, ...)
+			end
+			return oldfn(difficulty, ...)
 		end
 	end
 end

@@ -18,45 +18,24 @@ Assets = {
 local is_server = TheNet ~= nil and TheNet:GetIsServer()
 local is_client = TheNet ~= nil and not TheNet:IsDedicated()
 
--- Disable Wormwood's "livinglog" recipe
-if AllRecipes ~= nil then
+-- Shared multi-world / shard coordination module (exposes `SuperAFKShard` in mod env)
+modimport("scripts/super_afk_shard.lua")
+
+-- Register all Shard + Client RPCs identically across all shards and clients
+SuperAFKShard.RegisterRPCs()
+
+-- Disable Wormwood's "livinglog" recipe globally only if explicitly configured as pure AFK;
+-- in mixed/auto clusters, server enforces this per-shard on AFK shards only.
+if SuperAFKShard.GetShardRole() == "afk" and AllRecipes ~= nil then
 	AllRecipes["livinglog"] = nil
 end
 
 -- Keep player online via sending dummy RPC
 AddModRPCHandler("NOP", "NOP", function() end)
 
--- Despawn / reselect character command (shared registration; serverfn runs on master sim)
+-- Despawn / reselect character command (cross-shard synced cooldown & reroll_save)
 do
 	local reroll_cd = GetModConfigData("reroll_cd") or 600
-	local time_mem = {}
-
-	local function can_reroll(caller)
-		local userid = type(caller) == "table" and caller.IsValid ~= nil and caller:IsValid() and caller.userid or nil
-		if userid == nil then
-			return false
-		end
-		local age = caller.components ~= nil and caller.components.age ~= nil and caller.components.age:GetAge() or nil
-		if age == nil then
-			return false
-		end
-
-		local saved = time_mem[userid] or 0
-		if age < saved then
-			-- Handle cases where age was reset (e.g. despawn from caves without reroll_save)
-			saved = 0
-			time_mem[userid] = nil
-		end
-
-		local cd = reroll_cd - age + saved
-		if cd <= 0 then
-			time_mem[userid] = age
-			return true
-		elseif caller.components.talker ~= nil then
-			caller.components.talker:Say(string.format("Reselect Character (CD: %d seconds)", cd))
-		end
-		return false
-	end
 
 	AddUserCommand(
 		"afkdespawn",
@@ -69,21 +48,16 @@ do
 			servermenu = false,
 			vote = false,
 			serverfn = function(_, caller)
-				if TheWorld ~= nil and TheWorld.ismastersim and can_reroll(caller) then
-					if not TheWorld:HasTag("cave") then
+				if TheWorld ~= nil and TheWorld.ismastersim and SuperAFKShard.CanReroll(caller, reroll_cd) then
+					local reroll_data = nil
+					if caller.PushEvent ~= nil then
 						caller:PushEvent("ms_playerreroll")
-						local reroll_save = TheWorld.reroll_save or {}
-						if caller.SaveForReroll ~= nil then
-							reroll_save[caller.userid] = {
-								data = caller:SaveForReroll(),
-								saved_at = GetTime(),
-							}
-						end
-						TheWorld.reroll_save = reroll_save
-						if TheWorld._sa_ensure_reroll_cleanup ~= nil then
-							TheWorld._sa_ensure_reroll_cleanup()
-						end
 					end
+					if caller.SaveForReroll ~= nil then
+						reroll_data = caller:SaveForReroll()
+					end
+					local vault_data = caller._sa_vault ~= nil and deepcopy(caller._sa_vault) or nil
+					SuperAFKShard.SaveRerollState(caller.userid, reroll_data, vault_data)
 					TheWorld:PushEvent("ms_playerdespawnanddelete", caller)
 				end
 			end

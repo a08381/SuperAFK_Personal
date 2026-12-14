@@ -263,6 +263,22 @@ do
 		local btn = root:AddChild(TEMPLATES.IconButton("images/button_icons.xml", "undo.tex", "Reselect Character", false, false, do_send_cmd))
 		btn:SetPosition(120, 80)
 
+		if SuperAFKShard ~= nil then
+			local flags = SuperAFKShard.GetClientShardFlags()
+			if SuperAFKShard.GetRerollScope() == "afk_only" and not (flags.synced and flags.reroll_allowed) then
+				btn:Hide()
+			end
+			SuperAFKShard.OnClientShardFlags(function(updated)
+				if btn.inst ~= nil and btn.inst:IsValid() then
+					if updated.reroll_allowed then
+						btn:Show()
+					else
+						btn:Hide()
+					end
+				end
+			end)
+		end
+
 		self.left_bottom_root = root
 		self.super_afk_reroll_btn = btn
 	end)
