@@ -23,8 +23,29 @@ GLOBAL.PopupTest = function()
 end
 
 -- ============================================================================
--- Keep player online via dummy RPC (30s) & Client Shard Flag Sync
+-- Keep player online via dummy RPC (30s), Client Shard Flag Sync & AFK Lighting
 -- ============================================================================
+local AFK_NIGHT_LIGHT = Point ~= nil and Point(120 / 255, 145 / 255, 175 / 255)
+	or (Vector3 ~= nil and Vector3(120 / 255, 145 / 255, 175 / 255) or nil)
+
+local function ApplyAfkAmbientLight(world)
+	local target_world = world or TheWorld
+	if target_world == nil or (target_world.IsValid ~= nil and not target_world:IsValid()) then
+		return
+	end
+	if SuperAFKShard ~= nil and SuperAFKShard.IsClientInAFKShard() then
+		target_world:PushEvent("overrideambientlighting", AFK_NIGHT_LIGHT)
+	else
+		target_world:PushEvent("overrideambientlighting", nil)
+	end
+end
+
+if SuperAFKShard ~= nil then
+	SuperAFKShard.OnClientShardFlags(function()
+		ApplyAfkAmbientLight()
+	end)
+end
+
 AddPrefabPostInit("world", function(inst)
 	if inst == nil then
 		return
@@ -34,6 +55,7 @@ AddPrefabPostInit("world", function(inst)
 		inst:ListenForEvent("playeractivated", function(_, player)
 			if player == ThePlayer then
 				SuperAFKShard.RequestClientShardFlags()
+				ApplyAfkAmbientLight(inst)
 			end
 		end)
 		inst:DoTaskInTime(0, function()
@@ -42,6 +64,7 @@ AddPrefabPostInit("world", function(inst)
 				if not flags.synced then
 					SuperAFKShard.RequestClientShardFlags()
 				end
+				ApplyAfkAmbientLight(inst)
 			end
 		end)
 	end

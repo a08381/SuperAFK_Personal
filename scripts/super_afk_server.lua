@@ -475,8 +475,11 @@ do
 			end
 		end
 
-		if cmps.sanity ~= nil and cmps.sanity:GetRealPercent() < 1 then
-			cmps.sanity:SetPercent(1)
+		if cmps.sanity ~= nil then
+			cmps.sanity.night_drain_mult = 0
+			if cmps.sanity:GetRealPercent() < 1 then
+				cmps.sanity:SetPercent(1)
+			end
 		end
 
 		if cmps.hunger ~= nil and cmps.hunger:GetPercent() < 1 then
@@ -500,6 +503,8 @@ do
 				ApplyGodMode(inst)
 				inst:ListenForEvent("healthdelta", ApplyGodMode)
 				inst:ListenForEvent("hungerdelta", ApplyGodMode)
+				inst:ListenForEvent("sanitydelta", ApplyGodMode)
+				inst:ListenForEvent("ms_respawnedfromghost", ApplyGodMode)
 			end
 		end)
 	end)
@@ -962,6 +967,15 @@ do
 					end
 				end
 				world:DoPeriodicTask(cleaning_interval, do_clean)
+				-- Ensure existing saves switch to perpetual night immediately on standalone / master AFK shards
+				-- (secondary shards follow master shard_clock and must not override a Survival master's clock)
+				if world.ismastershard then
+					world:PushEvent("ms_setseasonsegmodifier", { day = 0, dusk = 0, night = 3 })
+					world:PushEvent("ms_setclocksegs", { day = 0, dusk = 0, night = 16 })
+					if world.state == nil or not world.state.isnight then
+						world:PushEvent("ms_setphase", "night")
+					end
+				end
 			end
 			SuperAFKShard.BroadcastShardRole(nil)
 			EnsureAfkMigrationPortal(world)
