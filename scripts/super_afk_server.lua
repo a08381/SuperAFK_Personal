@@ -508,6 +508,33 @@ end
 -- ============================================================================
 -- AFK-Shard Profile: World structure, builder & entity modifications
 -- ============================================================================
+local function RunWhenShardRoleReady(inst, fn)
+	if inst == nil or fn == nil then
+		return
+	end
+	if SuperAFKShard.IsWorldMetadataReady() then
+		if SuperAFKShard.IsCurrentShardAFK() then
+			fn(inst)
+		end
+		return
+	end
+	inst:DoTaskInTime(0, function(ent)
+		if ent ~= nil and ent:IsValid() and SuperAFKShard.IsCurrentShardAFK() then
+			fn(ent)
+		end
+	end)
+end
+
+local function IsLivingLogRecipe(recipe)
+	if type(recipe) == "string" then
+		return recipe == "livinglog"
+	end
+	if type(recipe) == "table" then
+		return recipe.name == "livinglog"
+	end
+	return false
+end
+
 AddPrefabPostInitAny(function(inst)
 	if inst == nil
 		or not inst:HasTag("structure")
@@ -515,13 +542,14 @@ AddPrefabPostInitAny(function(inst)
 		or inst.components.burnable == nil then
 		return
 	end
-	if not SuperAFKShard.IsCurrentShardAFK() then
-		return
-	end
 	if inst.prefab ~= "cotl_tabernacle_level1"
 		and inst.prefab ~= "cotl_tabernacle_level2"
 		and inst.prefab ~= "cotl_tabernacle_level3" then
-		inst:RemoveComponent("burnable")
+		RunWhenShardRoleReady(inst, function(ent)
+			if ent.components ~= nil and ent.components.burnable ~= nil then
+				ent:RemoveComponent("burnable")
+			end
+		end)
 	end
 end)
 
@@ -546,22 +574,30 @@ AddComponentPostInit("occupiable", function(occupiable)
 end)
 
 AddPrefabPostInit("gemsocket", function(inst)
-	if not SuperAFKShard.IsCurrentShardAFK() then
+	if inst == nil then
 		return
 	end
-	inst:UnregisterComponentActions("pickable")
 	if inst.components ~= nil and inst.components.pickable ~= nil then
-		inst.components.pickable.Pick = function()
+		local orig_pick = inst.components.pickable.Pick
+		inst.components.pickable.Pick = function(self, ...)
+			if SuperAFKShard.IsCurrentShardAFK() then
+				return false
+			end
+			if orig_pick ~= nil then
+				return orig_pick(self, ...)
+			end
 			return false
 		end
 	end
+	RunWhenShardRoleReady(inst, function(ent)
+		ent:UnregisterComponentActions("pickable")
+	end)
 end)
 
 AddPrefabPostInit("birdcage", function(inst)
-	if not SuperAFKShard.IsCurrentShardAFK() then
-		return
-	end
-	inst:UnregisterComponentActions("occupiable")
+	RunWhenShardRoleReady(inst, function(ent)
+		ent:UnregisterComponentActions("occupiable")
+	end)
 end)
 
 AddComponentPostInit("terraformer", function(terraformer)
@@ -582,32 +618,33 @@ end)
 
 for _, prefab in ipairs({"icebox", "saltbox"}) do
 	AddPrefabPostInit(prefab, function(inst)
-		if not SuperAFKShard.IsCurrentShardAFK() then
-			return
-		end
-		if inst.components ~= nil and inst.components.preserver ~= nil then
-			inst.components.preserver:SetPerishRateMultiplier(-100)
-		end
+		RunWhenShardRoleReady(inst, function(ent)
+			if ent.components ~= nil and ent.components.preserver ~= nil then
+				ent.components.preserver:SetPerishRateMultiplier(-100)
+			end
+		end)
 	end)
 end
 
 do
 	local function new_remove_tag(inst, tag, ...)
-		if tag == "NOCLICK" then
+		if tag == "NOCLICK" and SuperAFKShard.IsCurrentShardAFK() then
 			return
 		end
 		return inst:_sa_old_RemoveTag(tag, ...)
 	end
 
 	AddPrefabPostInit("fireflies", function(inst)
-		if not SuperAFKShard.IsCurrentShardAFK() then
+		if inst == nil then
 			return
 		end
 		if inst._sa_old_RemoveTag == nil then
 			inst._sa_old_RemoveTag = inst.RemoveTag
 			inst.RemoveTag = new_remove_tag
 		end
-		inst:AddTag("NOCLICK")
+		RunWhenShardRoleReady(inst, function(ent)
+			ent:AddTag("NOCLICK")
+		end)
 	end)
 end
 
@@ -616,7 +653,7 @@ if GetModConfigData("undestroyable") then
 		return false
 	end
 
-	AddComponentPostInit("workable", function(workable)
+	AddComponentPostInit("workable", function(workable, inst)
 		local orig_can = workable.CanBeWorked
 		workable.CanBeWorked = function(self, ...)
 			if SuperAFKShard.IsCurrentShardAFK() then
@@ -642,6 +679,25 @@ if GetModConfigData("undestroyable") then
 			end
 			return orig_setaction(self, action, ...)
 		end
+
+		local orig_setworkleft = workable.SetWorkLeft
+		if orig_setworkleft ~= nil then
+			workable.SetWorkLeft = function(self, work, ...)
+				local ret = orig_setworkleft(self, work, ...)
+				if SuperAFKShard.IsCurrentShardAFK() then
+					self.workable = false
+				end
+				return ret
+			end
+		end
+
+		RunWhenShardRoleReady(inst or workable.inst, function(ent)
+			local comp = ent.components ~= nil and ent.components.workable or workable
+			if comp ~= nil then
+				comp.workable = false
+				comp.action = nil
+			end
+		end)
 	end)
 end
 
@@ -680,12 +736,33 @@ end
 
 -- Block Wormwood's livinglog crafting on AFK shards only (keeps Survival shards normal)
 AddComponentPostInit("builder", function(builder)
-	local orig_canbuild = builder.CanBuild
-	builder.CanBuild = function(self, recname, ...)
-		if recname == "livinglog" and SuperAFKShard.IsCurrentShardAFK() then
-			return false
+	if builder == nil or builder._sa_livinglog_builder_hooked then
+		return
+	end
+	builder._sa_livinglog_builder_hooked = true
+
+	for _, method_name in ipairs({"CanBuild", "HasIngredients", "KnowsRecipe", "CanLearn"}) do
+		local orig_fn = builder[method_name]
+		if orig_fn ~= nil then
+			builder[method_name] = function(self, recipe, ...)
+				if IsLivingLogRecipe(recipe) and SuperAFKShard.IsCurrentShardAFK() then
+					return false
+				end
+				return orig_fn(self, recipe, ...)
+			end
 		end
-		return orig_canbuild(self, recname, ...)
+	end
+
+	for _, method_name in ipairs({"MakeRecipeFromMenu", "MakeRecipeAtPoint", "DoBuild"}) do
+		local orig_fn = builder[method_name]
+		if orig_fn ~= nil then
+			builder[method_name] = function(self, recipe, ...)
+				if IsLivingLogRecipe(recipe) and SuperAFKShard.IsCurrentShardAFK() then
+					return false
+				end
+				return orig_fn(self, recipe, ...)
+			end
+		end
 	end
 end)
 
@@ -923,6 +1000,16 @@ do
 					SuperAFKShard.SendClientShardFlags(p)
 				end
 			end)
+		end)
+
+		inst:ListenForEvent("ms_playerjoined", function(_, player)
+			if player ~= nil and player.userid ~= nil then
+				player:DoTaskInTime(0, function(p)
+					if p:IsValid() then
+						SuperAFKShard.SendClientShardFlags(p)
+					end
+				end)
+			end
 		end)
 
 		inst:ListenForEvent("ms_playerdisconnected", function(_, data)
@@ -1194,34 +1281,36 @@ do
 	}
 
 	AddPrefabPostInit("fishingrod", function(inst)
-		if not TheWorld.ismastersim or not SuperAFKShard.IsCurrentShardAFK() then
+		if TheWorld == nil or not TheWorld.ismastersim then
 			return
 		end
 
-		inst:RemoveComponent("finiteuses")
-		inst:RemoveComponent("weapon")
+		RunWhenShardRoleReady(inst, function(rod)
+			rod:RemoveComponent("finiteuses")
+			rod:RemoveComponent("weapon")
 
-		local equippable = inst.components ~= nil and inst.components.equippable or nil
-		if equippable == nil then
-			return
-		end
+			local equippable = rod.components ~= nil and rod.components.equippable or nil
+			if equippable == nil then
+				return
+			end
 
-		local orig_onequip = equippable.onequipfn
-		if orig_onequip ~= nil then
-			equippable:SetOnEquip(function(rod, owner, ...)
-				rod.components.finiteuses = DUMMY_FINITEUSES
-				orig_onequip(rod, owner, ...)
-				rod.components.finiteuses = nil
-			end)
-		end
+			local orig_onequip = equippable.onequipfn
+			if orig_onequip ~= nil then
+				equippable:SetOnEquip(function(r, owner, ...)
+					r.components.finiteuses = DUMMY_FINITEUSES
+					orig_onequip(r, owner, ...)
+					r.components.finiteuses = nil
+				end)
+			end
 
-		local orig_onunequip = equippable.onunequipfn
-		if orig_onunequip ~= nil then
-			equippable:SetOnUnequip(function(rod, owner, ...)
-				rod.components.finiteuses = DUMMY_FINITEUSES
-				orig_onunequip(rod, owner, ...)
-				rod.components.finiteuses = nil
-			end)
-		end
+			local orig_onunequip = equippable.onunequipfn
+			if orig_onunequip ~= nil then
+				equippable:SetOnUnequip(function(r, owner, ...)
+					r.components.finiteuses = DUMMY_FINITEUSES
+					orig_onunequip(r, owner, ...)
+					r.components.finiteuses = nil
+				end)
+			end
+		end)
 	end)
 end

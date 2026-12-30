@@ -23,15 +23,234 @@ GLOBAL.PopupTest = function()
 end
 
 -- ============================================================================
--- Keep player online via dummy RPC (30s)
+-- Keep player online via dummy RPC (30s) & Client Shard Flag Sync
 -- ============================================================================
 AddPrefabPostInit("world", function(inst)
-	if inst ~= nil then
-		inst:DoPeriodicTask(30, function()
-			SendModRPCToServer(MOD_RPC["NOP"]["NOP"])
+	if inst == nil then
+		return
+	end
+	if SuperAFKShard ~= nil then
+		SuperAFKShard.ResetClientShardFlags()
+		inst:ListenForEvent("playeractivated", function(_, player)
+			if player == ThePlayer then
+				SuperAFKShard.RequestClientShardFlags()
+			end
+		end)
+		inst:DoTaskInTime(0, function()
+			if inst:IsValid() then
+				local flags = SuperAFKShard.GetClientShardFlags()
+				if not flags.synced then
+					SuperAFKShard.RequestClientShardFlags()
+				end
+			end
 		end)
 	end
+	inst:DoPeriodicTask(30, function()
+		SendModRPCToServer(MOD_RPC["NOP"]["NOP"])
+	end)
 end)
+
+-- ============================================================================
+-- AFK-Shard Client Action Filters & Client-Side Guards
+-- ============================================================================
+do
+	local function StripAction(actions, target_action)
+		if actions == nil or target_action == nil then
+			return
+		end
+		for i = #actions, 1, -1 do
+			if actions[i] == target_action then
+				table.remove(actions, i)
+			end
+		end
+	end
+
+	local function IsLivingLogRecipe(recipe)
+		if type(recipe) == "string" then
+			return recipe == "livinglog"
+		end
+		if type(recipe) == "table" then
+			return recipe.name == "livinglog"
+		end
+		return false
+	end
+
+	local function IsClientAFK()
+		return SuperAFKShard ~= nil and SuperAFKShard.IsClientInAFKShard()
+	end
+
+	-- Pitchfork / Golden Pitchfork: hide TERRAFORM prompt on cobblestone roads in AFK shards
+	local function HookPitchforkClient(inst)
+		if inst == nil or inst._sa_pitchfork_client_hooked then
+			return
+		end
+		inst._sa_pitchfork_client_hooked = true
+
+		local orig_collect = inst.CollectActions
+		inst.CollectActions = function(self, actiontype, ...)
+			if orig_collect ~= nil then
+				orig_collect(self, actiontype, ...)
+			end
+			if actiontype == "POINT" and not self:HasTag("plow") and IsClientAFK() then
+				local _, pos, actions = ...
+				if actions ~= nil and pos ~= nil and pos.Get ~= nil
+					and TheWorld ~= nil and TheWorld.Map ~= nil
+					and WORLD_TILES ~= nil and WORLD_TILES.ROAD ~= nil
+					and TheWorld.Map:GetTileAtPoint(pos:Get()) == WORLD_TILES.ROAD then
+					StripAction(actions, ACTIONS ~= nil and ACTIONS.TERRAFORM or nil)
+				end
+			end
+		end
+	end
+
+	for _, prefab in ipairs({"pitchfork", "goldenpitchfork"}) do
+		AddPrefabPostInit(prefab, HookPitchforkClient)
+	end
+
+	-- Birdcage: hide HARVEST (steal bird) scene action in AFK shards
+	AddPrefabPostInit("birdcage", function(inst)
+		if inst == nil or inst._sa_birdcage_client_hooked then
+			return
+		end
+		inst._sa_birdcage_client_hooked = true
+
+		local orig_collect = inst.CollectActions
+		inst.CollectActions = function(self, actiontype, ...)
+			if orig_collect ~= nil then
+				orig_collect(self, actiontype, ...)
+			end
+			if actiontype == "SCENE" and IsClientAFK() then
+				local _, actions = ...
+				StripAction(actions, ACTIONS.HARVEST)
+			end
+		end
+	end)
+
+	-- Gemsocket: hide PICK (steal purple gem) scene action in AFK shards
+	AddPrefabPostInit("gemsocket", function(inst)
+		if inst == nil or inst._sa_gemsocket_client_hooked then
+			return
+		end
+		inst._sa_gemsocket_client_hooked = true
+
+		local orig_collect = inst.CollectActions
+		inst.CollectActions = function(self, actiontype, ...)
+			if orig_collect ~= nil then
+				orig_collect(self, actiontype, ...)
+			end
+			if actiontype == "SCENE" and IsClientAFK() then
+				local _, actions = ...
+				StripAction(actions, ACTIONS.PICK)
+			end
+		end
+	end)
+
+	-- Fireflies: client-side NOCLICK guard on remote clients in AFK shards
+	local tracked_fireflies = setmetatable({}, { __mode = "k" })
+
+	local function ClientFirefliesRemoveTag(inst, tag, ...)
+		if tag == "NOCLICK" and IsClientAFK() then
+			return
+		end
+		return inst:_sa_client_old_RemoveTag(tag, ...)
+	end
+
+	AddPrefabPostInit("fireflies", function(inst)
+		if inst == nil or (TheWorld ~= nil and TheWorld.ismastersim) or inst._sa_fireflies_client_hooked then
+			return
+		end
+		inst._sa_fireflies_client_hooked = true
+		tracked_fireflies[inst] = true
+		if inst._sa_client_old_RemoveTag == nil then
+			inst._sa_client_old_RemoveTag = inst.RemoveTag
+			inst.RemoveTag = ClientFirefliesRemoveTag
+		end
+		if IsClientAFK() then
+			inst:AddTag("NOCLICK")
+		end
+	end)
+
+	if SuperAFKShard ~= nil then
+		SuperAFKShard.OnClientShardFlags(function(updated)
+			if updated.is_afk and TheWorld ~= nil and not TheWorld.ismastersim then
+				for inst in pairs(tracked_fireflies) do
+					if inst:IsValid() then
+						inst:AddTag("NOCLICK")
+					end
+				end
+			end
+		end)
+	end
+
+	-- Wormwood livinglog recipe: block on client crafting UI / RPC in AFK shards
+	AddClassPostConstruct("components/builder_replica", function(self)
+		if self == nil or self._sa_livinglog_replica_hooked then
+			return
+		end
+		self._sa_livinglog_replica_hooked = true
+
+		for _, method_name in ipairs({"KnowsRecipe", "HasIngredients", "CanBuild", "CanLearn"}) do
+			local orig_fn = self[method_name]
+			if orig_fn ~= nil then
+				self[method_name] = function(comp, recipe, ...)
+					if IsLivingLogRecipe(recipe) and IsClientAFK() then
+						return false
+					end
+					return orig_fn(comp, recipe, ...)
+				end
+			end
+		end
+
+		for _, method_name in ipairs({"MakeRecipeFromMenu", "MakeRecipeAtPoint"}) do
+			local orig_fn = self[method_name]
+			if orig_fn ~= nil then
+				self[method_name] = function(comp, recipe, ...)
+					if IsLivingLogRecipe(recipe) and IsClientAFK() then
+						return
+					end
+					return orig_fn(comp, recipe, ...)
+				end
+			end
+		end
+	end)
+
+	-- Structures Undestroyable: client-side guard to strip work actions on tools in AFK shards
+	if GetModConfigData("undestroyable") then
+		local function IsBlockedWorkAction(action)
+			if action == nil or ACTIONS == nil then
+				return false
+			end
+			return action == ACTIONS.CHOP
+				or action == ACTIONS.MINE
+				or action == ACTIONS.HAMMER
+				or action == ACTIONS.DIG
+				or action == ACTIONS.NET
+		end
+
+		AddComponentPostInit("playeractionpicker", function(picker)
+			if picker == nil or picker._sa_undestroyable_client_hooked then
+				return
+			end
+			picker._sa_undestroyable_client_hooked = true
+
+			local orig_get_equipped = picker.GetEquippedItemActions
+			if orig_get_equipped ~= nil then
+				picker.GetEquippedItemActions = function(self, target, useitem, right, ...)
+					local acts = orig_get_equipped(self, target, useitem, right, ...)
+					if acts ~= nil and IsClientAFK() then
+						for i = #acts, 1, -1 do
+							local ba = acts[i]
+							if ba ~= nil and IsBlockedWorkAction(ba.action) then
+								table.remove(acts, i)
+							end
+						end
+					end
+					return acts
+				end
+			end
+		end)
+	end
+end
 
 -- ============================================================================
 -- Skin counter notification & GiftItemPopUp auto-close

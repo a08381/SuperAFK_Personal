@@ -12,8 +12,8 @@ local state = {
 	reroll_vaults = {},      -- [userid] = vault_table (survives /afkdespawn + disconnect)
 	client_shard_flags = {
 		synced = false,
-		is_afk = true,
-		reroll_allowed = true,
+		is_afk = false,
+		reroll_allowed = false,
 	},
 	client_flag_listeners = {},
 }
@@ -126,6 +126,30 @@ function M.IsStandaloneSingleWorld()
 		end
 	end
 	return false
+end
+
+function M.IsWorldMetadataReady()
+	if TheWorld == nil then
+		return false
+	end
+	if TheWorld._sa_is_afk_shard ~= nil then
+		return true
+	end
+	local role = M.GetShardRole()
+	if role == "afk" or role == "survival" then
+		return true
+	end
+	if TheWorld:HasTag("cave") then
+		return true
+	end
+	local is_auto, _, is_none = M.GetAFKShardIdSet()
+	if is_none or not is_auto then
+		return true
+	end
+	if M.IsStandaloneSingleWorld() then
+		return true
+	end
+	return TheWorld.meta ~= nil or TheWorld.topology ~= nil
 end
 
 function M.IsCurrentShardAFK()
@@ -544,14 +568,72 @@ end
 -- ============================================================================
 -- Client Shard Flag Sync
 -- ============================================================================
+local function NotifyClientShardFlagListeners()
+	for _, fn in ipairs(state.client_flag_listeners) do
+		fn(state.client_shard_flags)
+	end
+end
+
+function M.ResetClientShardFlags()
+	state.client_shard_flags.synced = false
+	state.client_shard_flags.is_afk = false
+	state.client_shard_flags.reroll_allowed = false
+end
+
 function M.GetClientShardFlags()
+	if TheWorld ~= nil and TheWorld.ismastersim and M.IsWorldMetadataReady() then
+		state.client_shard_flags.synced = true
+		state.client_shard_flags.is_afk = M.IsCurrentShardAFK()
+		state.client_shard_flags.reroll_allowed = M.IsRerollAllowedOnCurrentShard()
+	end
 	return state.client_shard_flags
+end
+
+function M.IsClientInAFKShard()
+	if TheWorld == nil then
+		return false
+	end
+	if TheWorld.ismastersim then
+		return M.IsCurrentShardAFK()
+	end
+	if state.client_shard_flags.synced then
+		return state.client_shard_flags.is_afk == true
+	end
+	local role = M.GetShardRole()
+	if role == "afk" then
+		return true
+	elseif role == "survival" then
+		return false
+	end
+	if TheWorld:HasTag("cave") then
+		return false
+	end
+	return false
 end
 
 function M.OnClientShardFlags(fn)
 	table.insert(state.client_flag_listeners, fn)
-	if state.client_shard_flags.synced then
-		fn(state.client_shard_flags)
+	local flags = M.GetClientShardFlags()
+	if flags.synced then
+		fn(flags)
+	end
+end
+
+function M.RequestClientShardFlags()
+	if TheWorld ~= nil and TheWorld.ismastersim then
+		if M.IsWorldMetadataReady() then
+			state.client_shard_flags.synced = true
+			state.client_shard_flags.is_afk = M.IsCurrentShardAFK()
+			state.client_shard_flags.reroll_allowed = M.IsRerollAllowedOnCurrentShard()
+			NotifyClientShardFlagListeners()
+		end
+		return
+	end
+	if SendModRPCToServer ~= nil and GetModRPC ~= nil then
+		local rpc = GetModRPC(RPC_NS, "RequestShardFlags")
+		if rpc ~= nil then
+			SendModRPCToServer(rpc)
+		end
 	end
 end
 
@@ -574,13 +656,17 @@ function M.RegisterRPCs()
 	end
 	state.rpcs_registered = true
 
+	AddModRPCHandler(RPC_NS, "RequestShardFlags", function(player)
+		if TheWorld ~= nil and TheWorld.ismastersim and player ~= nil and (player.IsValid == nil or player:IsValid()) then
+			M.SendClientShardFlags(player)
+		end
+	end)
+
 	AddClientModRPCHandler(RPC_NS, "SyncShardFlags", function(is_afk, reroll_allowed)
 		state.client_shard_flags.synced = true
 		state.client_shard_flags.is_afk = is_afk == true
 		state.client_shard_flags.reroll_allowed = reroll_allowed ~= false
-		for _, fn in ipairs(state.client_flag_listeners) do
-			fn(state.client_shard_flags)
-		end
+		NotifyClientShardFlagListeners()
 	end)
 
 	AddShardModRPCHandler(RPC_NS, "AnnounceShardRole", function(sender_shard, shard_id_str, is_afk)
