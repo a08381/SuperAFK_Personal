@@ -159,6 +159,30 @@ local function IsAfkLevelSignature(level_id, overrides)
 	return false
 end
 
+local function IsStandaloneSingleWorld()
+	if TheShard == nil then
+		return true
+	end
+	if TheShard.IsMaster ~= nil or TheShard.IsSecondary ~= nil then
+		local is_master = TheShard.IsMaster ~= nil and TheShard:IsMaster() == true
+		local is_secondary = TheShard.IsSecondary ~= nil and TheShard:IsSecondary() == true
+		if not is_master and not is_secondary then
+			return true
+		end
+	end
+	if TheShard.GetShardId ~= nil then
+		local sid = TheShard:GetShardId()
+		if sid == nil or sid == "" then
+			return true
+		end
+		local sid_str = tostring(sid)
+		if sid_str == "0" or (SHARDID ~= nil and SHARDID.INVALID ~= nil and sid_str == tostring(SHARDID.INVALID)) then
+			return true
+		end
+	end
+	return false
+end
+
 local _worldgen_is_afk = nil
 
 local function ShouldApplyAFKWorldgen(Level)
@@ -194,8 +218,26 @@ local function ShouldApplyAFKWorldSettings()
 		return _worldgen_is_afk == true
 	end
 
-	local role = GetModConfigData("shard_role") or "auto"
+	local role = GetModConfigData("shard_role")
+	if role ~= "afk" and role ~= "survival" then
+		role = "auto"
+	end
 	if role == "survival" then
+		return false
+	end
+
+	local afk_ids = GetModConfigData("afk_shard_ids")
+	if afk_ids == nil or afk_ids == "" then
+		afk_ids = "auto"
+	end
+
+	local function MatchExplicitShardId()
+		if TheShard ~= nil and TheShard.GetShardId ~= nil and IsShardIdInConfig(TheShard:GetShardId(), afk_ids) then
+			return true
+		end
+		if IsStandaloneSingleWorld() and IsShardIdInConfig("1", afk_ids) then
+			return true
+		end
 		return false
 	end
 
@@ -206,18 +248,17 @@ local function ShouldApplyAFKWorldSettings()
 		if role == "afk" then
 			return true
 		end
-		local afk_ids = GetModConfigData("afk_shard_ids") or "auto"
 		if afk_ids == "none" then
 			return false
 		elseif afk_ids ~= "auto" then
-			if TheShard ~= nil and TheShard.GetShardId ~= nil then
-				return IsShardIdInConfig(TheShard:GetShardId(), afk_ids)
-			end
-			return false
+			return MatchExplicitShardId()
 		end
 		local level_id = TheWorld.meta ~= nil and TheWorld.meta.level_id or nil
 		local overrides = TheWorld.topology ~= nil and TheWorld.topology.overrides or nil
-		return IsAfkLevelSignature(level_id, overrides)
+		if IsAfkLevelSignature(level_id, overrides) then
+			return true
+		end
+		return IsStandaloneSingleWorld()
 	end
 
 	-- During WorldSettings_Overrides.Pre, TheWorld is nil; inspect ShardGameIndex if available.
@@ -229,19 +270,27 @@ local function ShouldApplyAFKWorldSettings()
 		if role == "afk" then
 			return true
 		end
-		local afk_ids = GetModConfigData("afk_shard_ids") or "auto"
 		if afk_ids == "none" then
 			return false
 		elseif afk_ids ~= "auto" then
-			if TheShard ~= nil and TheShard.GetShardId ~= nil then
-				return IsShardIdInConfig(TheShard:GetShardId(), afk_ids)
-			end
-			return false
+			return MatchExplicitShardId()
 		end
-		return IsAfkLevelSignature(gen.id, gen.overrides)
+		if IsAfkLevelSignature(gen.id, gen.overrides) then
+			return true
+		end
+		return IsStandaloneSingleWorld()
 	end
 
-	return role == "afk"
+	if role == "afk" then
+		return true
+	end
+	if afk_ids == "auto" then
+		return IsStandaloneSingleWorld()
+	end
+	if afk_ids ~= "none" then
+		return MatchExplicitShardId()
+	end
+	return false
 end
 
 local function Task(Level)

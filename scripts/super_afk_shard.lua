@@ -104,6 +104,30 @@ function M.IsMasterShard()
 	return true
 end
 
+function M.IsStandaloneSingleWorld()
+	if TheShard == nil then
+		return true
+	end
+	if TheShard.IsMaster ~= nil or TheShard.IsSecondary ~= nil then
+		local is_master = TheShard.IsMaster ~= nil and TheShard:IsMaster() == true
+		local is_secondary = TheShard.IsSecondary ~= nil and TheShard:IsSecondary() == true
+		if not is_master and not is_secondary then
+			return true
+		end
+	end
+	if TheShard.GetShardId ~= nil then
+		local sid = TheShard:GetShardId()
+		if sid == nil or sid == "" then
+			return true
+		end
+		local sid_str = tostring(sid)
+		if sid_str == "0" or (SHARDID ~= nil and SHARDID.INVALID ~= nil and sid_str == tostring(SHARDID.INVALID)) then
+			return true
+		end
+	end
+	return false
+end
+
 function M.IsCurrentShardAFK()
 	if TheWorld == nil then
 		return false
@@ -127,15 +151,22 @@ function M.IsCurrentShardAFK()
 				result = false
 			elseif not is_auto then
 				result = id_set[M.GetCurrentShardId()] == true
+					or (id_set["1"] == true and M.IsStandaloneSingleWorld())
 			else
-				local level_id = TheWorld.meta ~= nil and TheWorld.meta.level_id or nil
-				local overrides = TheWorld.topology ~= nil and TheWorld.topology.overrides or nil
-				if level_id == "SUPER_AFK_ISLAND" then
+				if M.IsStandaloneSingleWorld() then
 					result = true
-				elseif overrides ~= nil and (overrides.task_set == "emptytaskset" or overrides.start_location == "EmptyStart") then
-					result = true
+				elseif TheWorld.meta == nil and TheWorld.topology == nil then
+					return false
 				else
-					result = false
+					local level_id = TheWorld.meta ~= nil and TheWorld.meta.level_id or nil
+					local overrides = TheWorld.topology ~= nil and TheWorld.topology.overrides or nil
+					if level_id == "SUPER_AFK_ISLAND" then
+						result = true
+					elseif overrides ~= nil and (overrides.task_set == "emptytaskset" or overrides.start_location == "EmptyStart") then
+						result = true
+					else
+						result = false
+					end
 				end
 			end
 		end
@@ -151,8 +182,7 @@ function M.IsAFKShardId(shard_id)
 	end
 	local sid = tostring(shard_id)
 	if sid == M.GetCurrentShardId() then
-		SuperAFKShard = M
-return M.IsCurrentShardAFK()
+		return M.IsCurrentShardAFK()
 	end
 
 	local is_auto, id_set, is_none = M.GetAFKShardIdSet()
@@ -188,8 +218,7 @@ function M.IsRerollAllowedOnCurrentShard()
 	if M.GetRerollScope() == "all_shards" then
 		return true
 	end
-	SuperAFKShard = M
-return M.IsCurrentShardAFK()
+	return M.IsCurrentShardAFK()
 end
 
 function M.EncodePayload(tbl)

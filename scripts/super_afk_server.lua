@@ -509,15 +509,18 @@ end
 -- AFK-Shard Profile: World structure, builder & entity modifications
 -- ============================================================================
 AddPrefabPostInitAny(function(inst)
+	if inst == nil
+		or not inst:HasTag("structure")
+		or inst.components == nil
+		or inst.components.burnable == nil then
+		return
+	end
 	if not SuperAFKShard.IsCurrentShardAFK() then
 		return
 	end
 	if inst.prefab ~= "cotl_tabernacle_level1"
 		and inst.prefab ~= "cotl_tabernacle_level2"
-		and inst.prefab ~= "cotl_tabernacle_level3"
-		and inst:HasTag("structure")
-		and inst.components ~= nil
-		and inst.components.burnable ~= nil then
+		and inst.prefab ~= "cotl_tabernacle_level3" then
 		inst:RemoveComponent("burnable")
 	end
 end)
@@ -871,19 +874,18 @@ do
 
 		SuperAFKShard.AttachWorldPersistence(inst)
 
-		if SuperAFKShard.IsCurrentShardAFK() then
-			-- Clear default starting items only on AFK shards
-			if TUNING ~= nil and TUNING.GAMEMODE_STARTING_ITEMS ~= nil and TUNING.GAMEMODE_STARTING_ITEMS.DEFAULT ~= nil then
-				for _, items in pairs(TUNING.GAMEMODE_STARTING_ITEMS.DEFAULT) do
-					for i = #items, 1, -1 do
-						table.remove(items, i)
+		inst:DoTaskInTime(0, function(world)
+			if SuperAFKShard.IsCurrentShardAFK() then
+				-- Clear default starting items only on AFK shards
+				if TUNING ~= nil and TUNING.GAMEMODE_STARTING_ITEMS ~= nil and TUNING.GAMEMODE_STARTING_ITEMS.DEFAULT ~= nil then
+					for _, items in pairs(TUNING.GAMEMODE_STARTING_ITEMS.DEFAULT) do
+						for i = #items, 1, -1 do
+							table.remove(items, i)
+						end
 					end
 				end
+				world:DoPeriodicTask(cleaning_interval, do_clean)
 			end
-			inst:DoPeriodicTask(cleaning_interval, do_clean)
-		end
-
-		inst:DoTaskInTime(0, function(world)
 			SuperAFKShard.BroadcastShardRole(nil)
 			EnsureAfkMigrationPortal(world)
 		end)

@@ -1,6 +1,6 @@
 local a=locale~="zh"and locale~="zhr"and locale~="zht"
 name = a and " 󰀮 Super AFK 󰀮 (Personal)" or " 󰀮 Super AFK 󰀮 (自用)"
-version = "1.0.7-SNAPSHOT-03-04"
+version = "1.0.7-SNAPSHOT-04-01"
 description = a and "Current Version: "..version.."\n\n"..[[
 This mod have all for you need to drop yours skins!
 - Godmode (without creative mode)
