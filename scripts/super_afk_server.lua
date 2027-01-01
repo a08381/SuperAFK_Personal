@@ -901,7 +901,7 @@ do
 	end)
 
 	local CLEAN_MUST_TAGS = {"_inventoryitem"}
-	local CLEAN_CANT_TAGS = {"locomotor", "INLIMBO"}
+	local CLEAN_CANT_TAGS = {"locomotor", "INLIMBO", "firefly", "irreplaceable"}
 
 	GLOBAL.sa_clean = function()
 		if not SuperAFKShard.IsCurrentShardAFK() then

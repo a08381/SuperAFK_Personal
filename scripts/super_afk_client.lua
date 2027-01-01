@@ -27,6 +27,7 @@ end
 -- ============================================================================
 local AFK_NIGHT_LIGHT = Point ~= nil and Point(120 / 255, 145 / 255, 175 / 255)
 	or (Vector3 ~= nil and Vector3(120 / 255, 145 / 255, 175 / 255) or nil)
+local AFK_IDENTITY_COLOURCUBE = "images/colour_cubes/identity_colourcube.tex"
 
 local function ApplyAfkAmbientLight(world)
 	local target_world = world or TheWorld
@@ -35,8 +36,10 @@ local function ApplyAfkAmbientLight(world)
 	end
 	if SuperAFKShard ~= nil and SuperAFKShard.IsClientInAFKShard() then
 		target_world:PushEvent("overrideambientlighting", AFK_NIGHT_LIGHT)
+		target_world:PushEvent("overridecolourcube", AFK_IDENTITY_COLOURCUBE)
 	else
 		target_world:PushEvent("overrideambientlighting", nil)
+		target_world:PushEvent("overridecolourcube", nil)
 	end
 end
 
